@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# 개인 보유 종목 북마크
+holdings.json
+!holdings.example.json
+
 # OS / 에디터
 .DS_Store
 .idea/

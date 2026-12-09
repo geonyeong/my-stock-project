@@ -15,3 +15,4 @@ class NewsOut(BaseModel):
     sentiment_label: str
     sentiment_score: Decimal
     impact_score: Decimal | None
+    summary: str | None = None
