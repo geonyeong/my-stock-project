@@ -1,6 +1,11 @@
+"use client";
+
+import StatusMessage from "@/components/StatusMessage";
+import { useApi } from "@/hooks/useApi";
+import { api } from "@/lib/api";
 import { formatDate, formatPercent, formatPrice } from "@/lib/format";
 import { groupByModel, modelMeta } from "@/lib/models";
-import type { Direction, Prediction } from "@/lib/types";
+import type { Direction, LiveScore, Prediction } from "@/lib/types";
 
 const DIRECTION_TEXT: Record<Direction, string> = { up: "상승 우세", down: "하락 우세", flat: "뚜렷하지 않음" };
 const DIRECTION_STYLE: Record<Direction, string> = {
@@ -8,6 +13,24 @@ const DIRECTION_STYLE: Record<Direction, string> = {
   down: "text-blue-500",
   flat: "text-zinc-500",
 };
+
+function LiveScoreBlock({ score }: { score: LiveScore }) {
+  if (score.n_directional === 0) {
+    return <p className="text-xs text-zinc-500">목표일이 지난 예측이 없어 실전 성적을 계산하지 못했습니다.</p>;
+  }
+  return (
+    <p className="text-xs text-zinc-500">
+      실전 적중률 {formatPercent(score.hit_rate)} ({score.n_directional}건)
+      {score.confident_hit_rate !== null && (
+        <>
+          {" "}
+          · 확신 구간 {formatPercent(score.confident_hit_rate)} ({score.confident_n}건)
+        </>
+      )}
+      {score.brier !== null && <> · Brier {score.brier.toFixed(3)}</>}
+    </p>
+  );
+}
 
 function ModelCard({ modelName, rows }: { modelName: string; rows: Prediction[] }) {
   const meta = modelMeta(modelName);
@@ -32,7 +55,14 @@ function ModelCard({ modelName, rows }: { modelName: string; rows: Prediction[] 
       {last.evaluation && (
         <p className="mt-2 text-xs text-zinc-500">
           최근 검증 정확도 {formatPercent(last.evaluation.accuracy)}, 기준선{" "}
-          {formatPercent(last.evaluation.baseline_accuracy)} ({last.evaluation.test_start}~{last.evaluation.test_end})
+          {formatPercent(last.evaluation.baseline_accuracy)}
+          {last.evaluation.confident_accuracy != null && (
+            <>
+              {" "}
+              · 확신 구간 {formatPercent(last.evaluation.confident_accuracy)} ({last.evaluation.confident_n ?? 0}건)
+            </>
+          )}{" "}
+          ({last.evaluation.test_start}~{last.evaluation.test_end})
         </p>
       )}
       {hasPath && (
@@ -50,11 +80,25 @@ function ModelCard({ modelName, rows }: { modelName: string; rows: Prediction[] 
   );
 }
 
-export default function PredictionPanel({ predictions }: { predictions: Prediction[] }) {
+export default function PredictionPanel({
+  predictions,
+  symbol,
+}: {
+  predictions: Prediction[];
+  symbol: string;
+}) {
   const groups = [...groupByModel(predictions)];
+  const score = useApi((signal) => api.predictionScore(symbol, signal), `score:${symbol}`);
 
   return (
     <div>
+      <div className="mb-3">
+        {score.loading || score.error || !score.data ? (
+          <StatusMessage loading={score.loading} error={score.error} />
+        ) : (
+          <LiveScoreBlock score={score.data} />
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {groups.map(([modelName, rows]) => (
           <ModelCard key={modelName} modelName={modelName} rows={rows} />

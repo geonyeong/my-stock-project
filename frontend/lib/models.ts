@@ -44,3 +44,30 @@ export function toForecastSeries(predictions: Prediction[]): ForecastSeries[] {
   }
   return series;
 }
+
+export interface DirectionMarker {
+  time: string;
+  direction: Prediction["direction_signal"];
+  label: string;
+  color: string;
+  probability: number | null;
+}
+
+/** LightGBM 처럼 종가 경로가 없는 방향 예측을 차트 세로선으로 표시한다. */
+export function toDirectionMarkers(predictions: Prediction[]): DirectionMarker[] {
+  const markers: DirectionMarker[] = [];
+  for (const [modelName, rows] of groupByModel(predictions)) {
+    if (rows.some((r) => r.predicted_close !== null)) continue;
+    const last = rows[rows.length - 1];
+    if (!last) continue;
+    const meta = modelMeta(modelName);
+    markers.push({
+      time: `${last.target_date}T00:00:00+09:00`,
+      direction: last.direction_signal,
+      label: meta.label,
+      color: meta.color,
+      probability: last.win_probability === null ? null : Number(last.win_probability),
+    });
+  }
+  return markers;
+}

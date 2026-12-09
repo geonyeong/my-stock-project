@@ -71,6 +71,7 @@ export default function NewsList({ symbol }: { symbol: string }) {
                 ) : (
                   <span>{n.title}</span>
                 )}
+                {n.summary && <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{n.summary}</p>}
                 <p className="mt-0.5 text-xs text-zinc-500">
                   {n.source} · {formatDate(n.time)} · 점수 {Number(n.sentiment_score).toFixed(2)}
                   {n.impact_score !== null && ` · 영향도 ${Number(n.impact_score).toFixed(2)}`}

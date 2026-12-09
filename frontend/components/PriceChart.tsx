@@ -14,16 +14,25 @@ export interface ForecastSeries {
   points: ForecastPoint[];
 }
 
+export interface DirectionMarker {
+  time: string;
+  direction: "up" | "down" | "flat";
+  label: string;
+  color: string;
+  probability: number | null;
+}
+
 interface PriceChartProps {
   candles: Candle[];
   forecasts?: ForecastSeries[];
+  markers?: DirectionMarker[];
 }
 
 const WIDTH = 800;
 const HEIGHT = 280;
 const PAD = { top: 16, right: 64, bottom: 28, left: 8 };
 
-export default function PriceChart({ candles, forecasts = [] }: PriceChartProps) {
+export default function PriceChart({ candles, forecasts = [], markers = [] }: PriceChartProps) {
   const history = candles.map((c) => ({ t: new Date(c.time).getTime(), v: Number(c.close_price) }));
   if (history.length < 2) return null;
 
@@ -31,9 +40,10 @@ export default function PriceChart({ candles, forecasts = [] }: PriceChartProps)
     s.points.flatMap((p) => [p.value, p.lower ?? p.value, p.upper ?? p.value]),
   );
   const forecastTimes = forecasts.flatMap((s) => s.points.map((p) => new Date(p.time).getTime()));
+  const markerTimes = markers.map((m) => new Date(m.time).getTime());
 
   const values = [...history.map((h) => h.v), ...forecastValues];
-  const times = [...history.map((h) => h.t), ...forecastTimes];
+  const times = [...history.map((h) => h.t), ...forecastTimes, ...markerTimes];
   const minV = Math.min(...values);
   const maxV = Math.max(...values);
   const minT = Math.min(...times);
@@ -81,6 +91,19 @@ export default function PriceChart({ candles, forecasts = [] }: PriceChartProps)
           );
         })}
 
+        {markers.map((m) => {
+          const tx = x(new Date(m.time).getTime());
+          return (
+            <g key={`${m.label}-${m.time}`}>
+              <line x1={tx} x2={tx} y1={PAD.top} y2={HEIGHT - PAD.bottom} stroke={m.color} strokeWidth={1.5} strokeDasharray="3 3" />
+              <text x={tx + 4} y={PAD.top + 12} className="fill-zinc-600 text-[10px] dark:fill-zinc-300">
+                {m.direction}
+                {m.probability !== null ? ` ${(m.probability * 100).toFixed(0)}%` : ""}
+              </text>
+            </g>
+          );
+        })}
+
         <path d={toPath(history)} fill="none" className="stroke-zinc-900 dark:stroke-zinc-100" strokeWidth={1.8} />
 
         <text x={PAD.left} y={HEIGHT - 8} className="fill-zinc-500 text-[11px]">
@@ -90,7 +113,7 @@ export default function PriceChart({ candles, forecasts = [] }: PriceChartProps)
           {formatDate(new Date(maxT).toISOString())}
         </text>
       </svg>
-      {forecasts.length > 0 && (
+      {(forecasts.length > 0 || markers.length > 0) && (
         <figcaption className="mt-2 flex flex-wrap gap-4 text-xs text-zinc-500">
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-0.5 w-4 bg-zinc-900 dark:bg-zinc-100" />
@@ -100,6 +123,12 @@ export default function PriceChart({ candles, forecasts = [] }: PriceChartProps)
             <span key={s.label} className="flex items-center gap-1.5">
               <span className="inline-block h-0.5 w-4" style={{ backgroundColor: s.color }} />
               {s.label} (점선: 추정, 음영: 구간)
+            </span>
+          ))}
+          {markers.map((m) => (
+            <span key={`m-${m.label}`} className="flex items-center gap-1.5">
+              <span className="inline-block h-3 w-0.5" style={{ backgroundColor: m.color }} />
+              {m.label} 목표일
             </span>
           ))}
         </figcaption>

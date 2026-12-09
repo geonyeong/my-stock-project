@@ -31,6 +31,8 @@ export type Direction = "up" | "down" | "flat";
 export interface WalkForward {
   accuracy: number;
   baseline_accuracy: number;
+  confident_n?: number;
+  confident_accuracy?: number | null;
   test_start: string;
   test_end: string;
 }
@@ -45,6 +47,54 @@ export interface Prediction {
   upper_bound: DecimalString | null;
   lower_bound: DecimalString | null;
   evaluation: WalkForward | null;
+}
+
+export interface LiveScore {
+  model_name: string;
+  symbol: string | null;
+  n_settled: number;
+  n_directional: number;
+  hit_rate: number | null;
+  confident_n: number;
+  confident_hit_rate: number | null;
+  brier: number | null;
+}
+
+export interface PipelineStatus {
+  status: string;
+  database: string;
+  expected_session: string;
+  latest_rate_day: string | null;
+  candles: Record<string, string>;
+  predictions: Record<string, string>;
+  news: Record<string, string>;
+  stale_candle_symbols: string[];
+  stale_prediction_symbols: string[];
+  ok: boolean;
+}
+
+export interface DashboardItem {
+  symbol: string;
+  name: string;
+  market: string;
+  sector: string | null;
+  is_holding: boolean;
+  close_price: DecimalString | null;
+  flctu_rate: DecimalString | null;
+  candle_day: string | null;
+  candle_stale: boolean;
+  direction_signal: Direction | null;
+  win_probability: DecimalString | null;
+  target_date: string | null;
+  prediction_time: string | null;
+  news_tone_5d: DecimalString | null;
+  next_earnings: string | null;
+}
+
+export interface DashboardSummary {
+  expected_session: string;
+  items: DashboardItem[];
+  live_score: LiveScore;
 }
 
 export type SentimentLabel = "positive" | "negative" | "neutral";
@@ -66,4 +116,17 @@ export interface NewsItem {
   sentiment_label: SentimentLabel;
   sentiment_score: DecimalString;
   impact_score: DecimalString | null;
+  summary: string | null;
+}
+
+export interface SentimentDay {
+  day: string;
+  sentiment_mean: DecimalString;
+  news_count: number;
+}
+
+export interface RatePoint {
+  time: string;
+  series_code: string;
+  value: DecimalString;
 }
