@@ -1,14 +1,29 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_session
+from prediction.calendar import last_completed_krx_session
 from prediction.lightgbm_model import load_evaluation
 from repositories import predictions as predictions_repo
+from repositories import scoring as scoring_repo
 from repositories import stocks as stocks_repo
 from schemas.common import ApiResponse, ok
 from schemas.prediction import PredictionOut, WalkForwardOut
+from schemas.scoring import LiveScoreOut
 
 router = APIRouter(prefix="/predictions", tags=["predictions"])
+
+
+@router.get("/score", response_model=ApiResponse[LiveScoreOut])
+async def prediction_score(
+    symbol: str | None = Query(None),
+    model: str = Query("lightgbm_dir_5d"),
+    session: AsyncSession = Depends(get_session),
+):
+    as_of = last_completed_krx_session()
+    rows = await scoring_repo.settled_direction_rows(session, symbol=symbol, model_name=model, as_of=as_of)
+    summary = scoring_repo.summarize_settled(rows)
+    return ok(LiveScoreOut(model_name=model, symbol=symbol, **summary))
 
 
 @router.get("/{symbol}", response_model=ApiResponse[list[PredictionOut]])

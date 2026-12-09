@@ -13,6 +13,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from prediction.writer import DOWN_THRESHOLD, UP_THRESHOLD
+
 logger = logging.getLogger(__name__)
 
 ARTIFACT_DIR = Path(__file__).resolve().parent.parent / "artifacts"
@@ -41,11 +43,23 @@ class FoldMetric:
     accuracy: float
     baseline_accuracy: float
     log_loss: float
+    confident_n: int
+    confident_accuracy: float | None
 
 
 def _log_loss(y: np.ndarray, p: np.ndarray) -> float:
     p = np.clip(p, 1e-6, 1 - 1e-6)
     return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+
+
+def _confident_accuracy(y: np.ndarray, p: np.ndarray) -> tuple[int, float | None]:
+    """방향이 flat 이 아닌 구간(0.45 미만 또는 0.55 이상)만 본다."""
+    mask = (p >= UP_THRESHOLD) | (p <= DOWN_THRESHOLD)
+    n = int(mask.sum())
+    if n == 0:
+        return 0, None
+    pred_up = p[mask] >= 0.5
+    return n, float(np.mean(pred_up == y[mask]))
 
 
 def _fit(train: pd.DataFrame, features: list[str]) -> lgb.Booster:
@@ -67,6 +81,7 @@ def walk_forward(data: pd.DataFrame, features: list[str], horizon: int) -> list[
         prob = _fit(train, features).predict(test[features])
         y = test["label"].to_numpy()
         majority = float(train["label"].mean() >= 0.5)
+        confident_n, confident_acc = _confident_accuracy(y, prob)
         metrics.append(
             FoldMetric(
                 test_start=str(test_days[0]),
@@ -75,6 +90,8 @@ def walk_forward(data: pd.DataFrame, features: list[str], horizon: int) -> list[
                 accuracy=float(np.mean((prob >= 0.5) == y)),
                 baseline_accuracy=float(np.mean(y == majority)),
                 log_loss=_log_loss(y, prob),
+                confident_n=confident_n,
+                confident_accuracy=confident_acc,
             )
         )
     return metrics
@@ -99,9 +116,17 @@ def load_evaluation(model_name: str) -> dict | None:
     folds = json.loads(path.read_text()).get("walk_forward") or []
     if not folds:
         return None
+    confident_parts = [fold for fold in folds if fold.get("confident_accuracy") is not None and fold.get("confident_n", 0) > 0]
+    confident_n = sum(int(fold.get("confident_n", 0)) for fold in folds)
+    confident_accuracy = None
+    if confident_parts:
+        weight = sum(int(fold["confident_n"]) for fold in confident_parts)
+        confident_accuracy = sum(fold["confident_accuracy"] * fold["confident_n"] for fold in confident_parts) / weight
     return {
         "accuracy": sum(fold["accuracy"] for fold in folds) / len(folds),
         "baseline_accuracy": sum(fold["baseline_accuracy"] for fold in folds) / len(folds),
+        "confident_n": confident_n,
+        "confident_accuracy": confident_accuracy,
         "test_start": folds[0]["test_start"],
         "test_end": folds[-1]["test_end"],
     }

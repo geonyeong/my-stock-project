@@ -18,12 +18,13 @@ from collectors.universe import UNIVERSE
 from core.logging import setup_logging
 from db.session import SessionLocal, engine
 from prediction import lightgbm_model
-from prediction.calendar import trading_days_after
+from prediction.calendar import last_completed_krx_session, trading_days_after
 from prediction.data import load_candles, load_earnings, load_rates, load_sentiment
 from prediction.features import (
     EARNINGS_FEATURES,
     PRICE_FEATURES,
     RATE_FEATURES,
+    RELATIVE_FEATURES,
     SENTIMENT_FEATURES,
     build_features,
 )
@@ -45,8 +46,22 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--no-rates", action="store_true", help="국채 금리 피처 제외 (비교용)")
     parser.add_argument("--no-earnings", action="store_true", help="실적 일정 피처 제외 (비교용)")
+    parser.add_argument(
+        "--with-relative",
+        action="store_true",
+        help="KODEX200 대비 상대 수익률 피처 포함 (실험용. 기본 학습에는 넣지 않음)",
+    )
     parser.add_argument("--evaluate-only", action="store_true", help="walk-forward 검증만 하고 모델 저장·예측 기록은 하지 않음")
     return parser.parse_args()
+
+
+def _require_fresh_candles(candles) -> None:
+    expected = last_completed_krx_session()
+    latest = candles.groupby("symbol")["day"].max()
+    stale = [symbol for symbol, day in latest.items() if day < expected]
+    if stale:
+        detail = ", ".join(f"{s}={latest[s]}" for s in stale)
+        raise SystemExit(f"일봉이 직전 거래일({expected})보다 오래됐습니다: {detail}. collectors.prices.run 을 먼저 실행하세요.")
 
 
 def _require_sentiment_history(candles, sentiment) -> None:
@@ -65,8 +80,15 @@ def _require_sentiment_history(candles, sentiment) -> None:
 def _log_metrics(metrics: list[lightgbm_model.FoldMetric]) -> None:
     for m in metrics:
         logger.info(
-            "walk-forward %s~%s n=%d acc=%.3f baseline=%.3f logloss=%.4f",
-            m.test_start, m.test_end, m.n_test, m.accuracy, m.baseline_accuracy, m.log_loss,
+            "walk-forward %s~%s n=%d acc=%.3f baseline=%.3f logloss=%.4f confident_n=%d confident_acc=%s",
+            m.test_start,
+            m.test_end,
+            m.n_test,
+            m.accuracy,
+            m.baseline_accuracy,
+            m.log_loss,
+            m.confident_n,
+            f"{m.confident_accuracy:.3f}" if m.confident_accuracy is not None else "n/a",
         )
     if metrics:
         logger.info(
@@ -77,7 +99,7 @@ def _log_metrics(metrics: list[lightgbm_model.FoldMetric]) -> None:
         )
 
 
-def _model_name(with_sentiment: bool, with_rates: bool, with_earnings: bool) -> str:
+def _model_name(with_sentiment: bool, with_rates: bool, with_earnings: bool, with_relative: bool) -> str:
     name = f"lightgbm_dir_{HORIZON_DAYS}d"
     if with_sentiment:
         name += "_sent"
@@ -85,6 +107,8 @@ def _model_name(with_sentiment: bool, with_rates: bool, with_earnings: bool) -> 
         name += "_norate"
     if not with_earnings:
         name += "_noearn"
+    if with_relative:
+        name += "_rel"
     return name
 
 
@@ -105,9 +129,17 @@ async def _write_predictions(booster, data, features: list[str], model_name: str
         return await upsert_predictions(session, rows)
 
 
-async def run(with_sentiment: bool, with_rates: bool, with_earnings: bool, evaluate_only: bool) -> int:
+async def run(
+    with_sentiment: bool,
+    with_rates: bool,
+    with_earnings: bool,
+    with_relative: bool,
+    evaluate_only: bool,
+) -> int:
     symbols = [item.symbol for item in UNIVERSE]
     candles = await load_candles(symbols)
+    if not evaluate_only:
+        _require_fresh_candles(candles)
     sentiment = await load_sentiment(symbols) if with_sentiment else None
     if with_sentiment:
         _require_sentiment_history(candles, sentiment)
@@ -123,10 +155,11 @@ async def run(with_sentiment: bool, with_rates: bool, with_earnings: bool, evalu
         + (SENTIMENT_FEATURES if with_sentiment else [])
         + (RATE_FEATURES if with_rates else [])
         + (EARNINGS_FEATURES if with_earnings else [])
+        + (RELATIVE_FEATURES if with_relative else [])
     )
-    model_name = _model_name(with_sentiment, with_rates, with_earnings)
+    model_name = _model_name(with_sentiment, with_rates, with_earnings, with_relative)
 
-    data = build_features(candles, HORIZON_DAYS, sentiment, rates, earnings)
+    data = build_features(candles, HORIZON_DAYS, sentiment, rates, earnings, with_relative=with_relative)
     metrics = lightgbm_model.walk_forward(data, features, HORIZON_DAYS)
     _log_metrics(metrics)
     if evaluate_only:
@@ -141,7 +174,13 @@ async def run(with_sentiment: bool, with_rates: bool, with_earnings: bool, evalu
 async def main() -> None:
     args = _parse_args()
     try:
-        count = await run(args.with_sentiment, not args.no_rates, not args.no_earnings, args.evaluate_only)
+        count = await run(
+            args.with_sentiment,
+            not args.no_rates,
+            not args.no_earnings,
+            args.with_relative,
+            args.evaluate_only,
+        )
         logger.info("예측 기록 rows=%d", count)
     finally:
         await engine.dispose()

@@ -23,6 +23,9 @@ SENTIMENT_FEATURES = ["sentiment_mean_5", "news_count_5"]
 RATE_FEATURES = ["us10y_chg_5", "us10y_chg_20", "us3m_chg_20", "us_spread_10y_3m"]
 # 실적 수치는 발표 뒤에야 알 수 있어 일정 여부만 쓴다.
 EARNINGS_FEATURES = ["earnings_in_horizon"]
+# KODEX200(069500) 대비 초과 수익률. 실험용이며 기본 학습에는 넣지 않는다.
+BENCHMARK_SYMBOL = "069500"
+RELATIVE_FEATURES = ["ex_ret_1", "ex_ret_5", "ex_ret_20"]
 # 60일 이동평균이 채워져야 피처가 유효하다.
 WARMUP_DAYS = 60
 
@@ -113,15 +116,45 @@ def _earnings_flag(day: date, event_days: list[date], horizon: int) -> float:
     return 1.0 if any(day < event <= target for event in event_days) else 0.0
 
 
+def _benchmark_returns(candles: pd.DataFrame) -> pd.DataFrame:
+    bench = candles.loc[candles["symbol"] == BENCHMARK_SYMBOL, ["day", "close_price"]].copy()
+    if bench.empty:
+        return pd.DataFrame(columns=["day", "bm_ret_1", "bm_ret_5", "bm_ret_20"])
+    bench = bench.sort_values("day")
+    close = bench["close_price"]
+    return pd.DataFrame(
+        {
+            "day": bench["day"].values,
+            "bm_ret_1": close.pct_change(1).values,
+            "bm_ret_5": close.pct_change(5).values,
+            "bm_ret_20": close.pct_change(20).values,
+        }
+    )
+
+
+def _attach_relative(g: pd.DataFrame, feats: pd.DataFrame, bench: pd.DataFrame) -> pd.DataFrame:
+    merged = g[["day"]].merge(bench, on="day", how="left")
+    merged.index = g.index
+    out = pd.DataFrame(index=g.index)
+    out["ex_ret_1"] = feats["ret_1"] - merged["bm_ret_1"]
+    out["ex_ret_5"] = feats["ret_5"] - merged["bm_ret_5"]
+    out["ex_ret_20"] = feats["ret_20"] - merged["bm_ret_20"]
+    if g["symbol"].iloc[0] == BENCHMARK_SYMBOL:
+        out[RELATIVE_FEATURES] = 0.0
+    return out
+
+
 def build_features(
     candles: pd.DataFrame,
     horizon: int,
     sentiment: pd.DataFrame | None = None,
     rates: pd.DataFrame | None = None,
     earnings: pd.DataFrame | None = None,
+    with_relative: bool = False,
 ) -> pd.DataFrame:
     """종목별 피처와 horizon 거래일 뒤 상승 여부 라벨을 만든다. 최신 행은 라벨이 NaN 이다."""
     rate_feats = _rate_series_features(rates) if rates is not None else None
+    bench = _benchmark_returns(candles) if with_relative else None
     parts: list[pd.DataFrame] = []
     for _, g in candles.groupby("symbol", sort=False):
         feats = _price_features(g)
@@ -131,6 +164,8 @@ def build_features(
             feats = feats.join(_attach_rates(g, rate_feats))
         if earnings is not None:
             feats = feats.join(_attach_earnings(g, earnings, horizon))
+        if bench is not None:
+            feats = feats.join(_attach_relative(g, feats, bench))
         future_ret = g["close_price"].shift(-horizon) / g["close_price"] - 1
         feats["label"] = (future_ret > 0).astype(float).where(future_ret.notna())
         feats[["symbol", "day", "time", "close_price"]] = g[["symbol", "day", "time", "close_price"]]
