@@ -9,6 +9,15 @@ mkdir -p logs
 
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S %Z') ==="
+  if ! docker compose exec -T backend python -c "from datetime import date; from prediction.calendar import is_krx_session; raise SystemExit(0 if is_krx_session(date.today()) else 2)"; then
+    status=$?
+    if [ "$status" -eq 2 ]; then
+      echo "한국거래소 휴장일. 수집과 예측을 건너뜁니다."
+      exit 0
+    fi
+    echo "휴장일 확인 실패. Docker 백엔드가 떠 있는지 확인하세요."
+    exit 1
+  fi
   if ! docker compose exec -T backend python -m collectors.prices.run; then
     echo "일봉 수집 실패. 예측은 건너뜁니다."
     exit 1
