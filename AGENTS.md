@@ -260,7 +260,8 @@ docker compose exec backend python -m collectors.news.run --lang ko   # 국내 �
 docker compose exec backend python -m collectors.rates.run        # 미국 국채 금리 (기존 볼륨은 migrations/001 먼저 적용)
 docker compose exec backend python -m collectors.earnings.run     # 실적 일정 (ETF 제외, 기존 볼륨은 migrations/002 먼저 적용)
 docker compose exec backend python -m prediction.run_lightgbm     # 5거래일 방향 예측 (금리·실적 일정 포함, 감성 제외)
-# 월~금 18:00 자동 실행은 scripts/daily_close.sh (감성 없이 학습, 뉴스 실패는 넘어감)
+# 월~금 18:00 자동 실행은 scripts/daily_close.sh (휴장일 스킵, 감성 없이 학습, 뉴스 실패는 넘어감)
+# docker compose exec backend python -m prediction.score_live   # 목표일 경과 예측의 실전 성적
 # 호스트 venv (requirements-ml.txt 설치 후, backend 디렉터리에서 set -a; source ../.env; set +a)
 python -m collectors.news.run --lang en                           # 영문 뉴스 + FinBERT(MPS)
 python -m prediction.run_forecast --model prophet                 # 추세 + 80% 구간
@@ -269,7 +270,7 @@ python -m prediction.run_forecast --model dlinear                 # 60일 입력
 
 macOS Docker 컨테이너에서는 MPS를 쓸 수 없다. GPU가 필요한 배치는 호스트 venv에서 돌린다. 컨테이너에서 호스트 Ollama는 `host.docker.internal:11434`로 호출한다. 수집·학습은 CLI로만 실행하고 API로 트리거를 열지 않는다.
 
-`win_probability`는 모든 모델에서 "목표일 종가가 기준일 종가보다 높을 확률"이다. LightGBM은 0.55 이상 `up`, 0.45 이하 `down`, 그 사이 `flat`. 목표일은 `backend/prediction/holidays.py`의 한국거래소 휴장일을 뺀 거래일이다. 목록은 2027-10-29까지다. 뉴스 감성은 기본 학습에 넣지 않고, 감성 이력이 일봉 시작과 60일 이내로 붙기 전에는 `--with-sentiment` 가 거부된다. 장 마감 수집은 `scripts/daily_close.sh` (월~금 18:00 launchd)이며 API 로 열지 않는다.
+`win_probability`는 모든 모델에서 "목표일 종가가 기준일 종가보다 높을 확률"이다. LightGBM은 0.55 이상 `up`, 0.45 이하 `down`, 그 사이 `flat`. 목표일은 `backend/prediction/holidays.py`의 한국거래소 휴장일을 뺀 거래일이다. 목록은 2027-10-29까지다. 뉴스 감성은 기본 학습에 넣지 않고, 감성 이력이 일봉 시작과 60일 이내로 붙기 전에는 `--with-sentiment` 가 거부된다. 장 마감 수집은 `scripts/daily_close.sh` (월~금 18:00 launchd)이며 API 로 열지 않는다. 휴장일이면 `daily_close.sh` 는 수집을 건너뛴다. `/health` 와 홈 요약은 직전 마감 거래일 기준 신선도를 본다. 실전 적중률은 `prediction.score_live` / `GET /predictions/score` 로 목표일이 지난 예측만 집계한다. 개인 보유 정렬은 루트 `holdings.json`(gitignore)이다.
 
 권장 구현 순서 (사용자가 단계를 지정하면 그 단계만):
 
